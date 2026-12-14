@@ -1,0 +1,11 @@
+{
+  "camera_index": 0,
+  "largura_desejada": 1280,
+  "altura_desejada": 720,
+  "espelhar_video": true,
+  "audio_muted": false,
+  "duracao_math_s": 45,
+  "tela_cheia": false,
+  "upload_nuvem": false,
+  "camera_ja_espelhada": false
+}

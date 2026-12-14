@@ -1,14 +1,14 @@
 @echo off
 chcp 65001 > nul
-title Snake Donuts - Arcade Edition
+title SnakeDonuts - Stand Unimar
 color 0A
 
 cd /d "%~dp0"
-echo Iniciando Snake Donuts - Arcade Edition...
+echo Iniciando SnakeDonuts...
 if exist ".venv\Scripts\python.exe" (
-    .venv\Scripts\python.exe Snake_Donut\Snake_Arcade_Edition.py
+    .venv\Scripts\python.exe SnakeDonuts\main.py
 ) else (
-    python Snake_Donut\Snake_Arcade_Edition.py
+    python SnakeDonuts\main.py
 )
 if %errorlevel% neq 0 (
     echo.

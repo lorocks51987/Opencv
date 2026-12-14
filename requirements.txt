@@ -1,21 +1,27 @@
 # =============================================================================
 # ADS Unimar - Stand Unimar Aberta
 # Dependências dos Projetos de Visão Computacional (OpenCV + MediaPipe)
-# Compatível com Python 3.8, 3.9, 3.10, 3.11 e 3.12 (Windows / Linux / macOS)
+# Ambiente do stand: Python 3.10 de 64 bits / Windows.
+# Versões fixadas para preservar a API mp.solutions usada pelos projetos.
 # =============================================================================
 
 # Visão Computacional e Processamento de Imagens
-opencv-python>=4.8.0
-opencv-contrib-python>=4.8.0
+# CVZone exige opencv-python; MediaPipe exige opencv-contrib-python.
+# Manter ambos na mesma versão: os dois distribuem o módulo cv2.
+opencv-python==4.11.0.86
+opencv-contrib-python==4.11.0.86
 
 # Manipulação de Matrizes Numéricas (NumPy 1.x para compatibilidade com MediaPipe)
-numpy>=1.24.0,<2.0.0
+numpy==1.26.4
 
 # Rastreamento de Mãos e Estimativa de Poses Biométricas
-mediapipe>=0.10.9
+mediapipe==0.10.21
 
 # Módulos Utilitários de Visão Computacional (Snake Game)
-cvzone>=1.5.6
+cvzone==1.6.1
 
 # Manipulação de Imagens e Molduras Gráficas Oficiais (Pintor Virtual)
-pillow>=9.5.0
+pillow==12.3.0
+
+# Motor de Machine Learning KNN (classificador LIBRAS)
+scikit-learn==1.7.2

@@ -1,17 +1,5 @@
-"""
-=============================================================================
-     MATH BLITZ: DESAFIO DOS DEDOS - ADS UNIMAR ABERTA (EDIÇÃO STAND)
-=============================================================================
-Jogo arcade de agilidade mental e reflexos biométricos:
-- Resolva continhas matemáticas e desafios rápidos mostrando a quantidade
-  exata de dedos no ar com as duas mãos (0 a 10 dedos)!
-- Sistema de Combos dinâmicos (x1 até x5) e multiplicador de pontuação.
-- Cronômetro eletrizante de 45 segundos por partida.
-- Tela de Game Over com placar limpo e salvamento do Maior Recorde do Stand.
-- Otimização para 60 FPS estáveis com inferência reduzida (640x360).
-- Efeitos visuais Cyber-Clean Glassmorphism e sons procedurais.
-=============================================================================
-"""
+"""Math Blitz: contas de 0 a 10, confirmacao por gesto e recorde local.
+Duracao configuravel. 4: reiniciar; 6/ENTER: iniciar; 0: ajuda."""
 
 import cv2
 import mediapipe as mp
@@ -24,10 +12,17 @@ import random
 import json
 import threading
 
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+import stand_utils
+
 # Sons procedurais nativos do Windows (TODOS em background thread para não travar o loop)
 try:
     import winsound
     def _beep_bg(*beeps):
+        if stand_utils.AUDIO_MUTED:
+            return
         def _w():
             for freq, dur in beeps:
                 winsound.Beep(freq, dur)
@@ -100,54 +95,11 @@ class Particula:
 # =============================================================================
 # UTILITÁRIOS VISUAIS (GLASSMORPHISM CYBER-CLEAN)
 # =============================================================================
-def desenhar_retangulo_arredondado(img, pt1, pt2, cor_fundo, cor_borda, raio=14, alpha=0.85, espessura_borda=1):
-    """Desenha card translúcido de alta performance operando direto na ROI."""
-    x1, y1 = pt1
-    x2, y2 = pt2
-    ih, iw = img.shape[:2]
-    x1 = max(0, min(iw - 1, x1))
-    y1 = max(0, min(ih - 1, y1))
-    x2 = max(0, min(iw, x2))
-    y2 = max(0, min(ih, y2))
-    w = x2 - x1
-    h = y2 - y1
+def desenhar_retangulo_arredondado(*args, **kwargs):
+    return stand_utils.desenhar_retangulo_arredondado(*args, **kwargs)
 
-    if w <= 0 or h <= 0:
-        return img
 
-    roi = img[y1:y2, x1:x2]
-    overlay_roi = np.full((h, w, 3), cor_fundo, dtype=np.uint8)
-    cv2.addWeighted(overlay_roi, alpha, roi, 1.0 - alpha, 0, roi)
 
-    if espessura_borda > 0:
-        cv2.rectangle(img, (x1, y1), (x2, y2), cor_borda, espessura_borda, cv2.LINE_AA)
-        c_len = min(16, w // 4, h // 4)
-        c_cor = (min(255, cor_borda[0] + 50), min(255, cor_borda[1] + 50), min(255, cor_borda[2] + 50))
-        cv2.line(img, (x1, y1), (x1 + c_len, y1), c_cor, 2, cv2.LINE_AA)
-        cv2.line(img, (x1, y1), (x1, y1 + c_len), c_cor, 2, cv2.LINE_AA)
-        cv2.line(img, (x2, y1), (x2 - c_len, y1), c_cor, 2, cv2.LINE_AA)
-        cv2.line(img, (x2, y1), (x2, y1 + c_len), c_cor, 2, cv2.LINE_AA)
-        cv2.line(img, (x1, y2), (x1 + c_len, y2), c_cor, 2, cv2.LINE_AA)
-        cv2.line(img, (x1, y2), (x1, y2 - c_len), c_cor, 2, cv2.LINE_AA)
-        cv2.line(img, (x2, y2), (x2 - c_len, y2), c_cor, 2, cv2.LINE_AA)
-        cv2.line(img, (x2, y2), (x2, y2 - c_len), c_cor, 2, cv2.LINE_AA)
-
-    return img
-
-def encontrar_camera():
-    for idx in [1, 0, 2]:
-        cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
-        if cap.isOpened():
-            ret, _ = cap.read()
-            if ret:
-                print(f"[OK] Câmera conectada no índice: {idx}")
-                return cap
-            cap.release()
-    return None
-
-# =============================================================================
-# ANÁLISE ANATÔMICA DOS DEDOS (AMBAS AS MÃOS 0 A 10)
-# =============================================================================
 def analisar_dedos_mao(hand_landmarks, is_right_hand, w, h):
     """Retorna lista de 5 booleanos para cada dedo e coordenadas das pontas erguidas."""
     pts = [(int(lm.x * w), int(lm.y * h)) for lm in hand_landmarks.landmark]
@@ -180,342 +132,334 @@ def analisar_dedos_mao(hand_landmarks, is_right_hand, w, h):
 # FLUXO PRINCIPAL DO MATH BLITZ
 # =============================================================================
 def main():
-    print("Iniciando Math Blitz: Desafio dos Dedos (ADS Unimar Aberta)...")
-    cap = encontrar_camera()
-    if cap is None:
-        print("[ERRO] Nenhuma webcam compatível encontrada!")
-        return
+    cap = None
+    detector = None
+    hands_detector = None
+    try:
+        print("Iniciando Math Blitz: Desafio dos Dedos (ADS Unimar Aberta)...")
+        cap, camera_idx = stand_utils.encontrar_camera(retornar_indice=True)
+        if cap is None:
+            print("[ERRO] Nenhuma webcam compatível encontrada!")
+            raise RuntimeError('Nenhuma webcam disponivel. Conecte uma camera e tente novamente.')
 
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
-    mp_hands = mp.solutions.hands
-    hands_detector = mp_hands.Hands(
-        static_image_mode=False,
-        max_num_hands=2,
-        model_complexity=0,
-        min_detection_confidence=0.55,
-        min_tracking_confidence=0.55
-    )
+        mp_hands = mp.solutions.hands
+        hands_detector = mp_hands.Hands(
+            static_image_mode=False,
+            max_num_hands=2,
+            model_complexity=0,
+            min_detection_confidence=0.55,
+            min_tracking_confidence=0.55
+        )
 
-    nome_janela = "Math Blitz: Desafio dos Dedos | ADS UNIMAR ABERTA"
-    cv2.namedWindow(nome_janela, cv2.WINDOW_NORMAL)
-    fullscreen = False
-    espelhar_video = True
+        nome_janela = "Math Blitz: Desafio dos Dedos | ADS UNIMAR ABERTA"
+        ui = stand_utils.InterfaceStand(nome_janela, 'MATH BLITZ', camera_idx,
+            ('4 / 6 / ENTER  Iniciar uma nova partida', 'Zero: mostre um punho fechado; ausencia de mao nao vale zero.',
+             'Mantenha as palmas voltadas para a camera e os dedos para cima.'))
 
-    # Estados do Jogo:
-    # 0 = Tela Inicial (Pronto para começar)
-    # 1 = Partida Ativa (45 segundos de jogo)
-    # 2 = Game Over (Placar e Recorde)
-    estado = 0
+        # Estados do Jogo:
+        # 0 = Tela Inicial (Pronto para começar)
+        # 1 = Partida Ativa (45 segundos de jogo)
+        # 2 = Game Over (Placar e Recorde)
+        estado = 0
 
-    duracao_jogo = 45.0
-    tempo_inicio = 0.0
-    score = 0
-    combo = 1
-    recorde = carregar_recorde()
-    novo_recorde_batido = False
+        duracao_jogo = float(ui.config['duracao_math_s'])
+        tempo_inicio = 0.0
+        score = 0
+        combo = 1
+        recorde = carregar_recorde()
+        novo_recorde_batido = False
 
-    pergunta_txt = ""
-    resposta_alvo = 0
-    tempo_resposta_sustentada = 0.0
-    anim_acerto_timer = 0.0
+        pergunta_txt = ""
+        resposta_alvo = 0
+        tempo_resposta_sustentada = 0.0
+        anim_acerto_timer = 0.0
 
-    particulas = []
-    fps_tempo = time.time()
-    fps_cont = 0
-    fps_display = 0
+        aguardando_liberacao = False
+        resposta_anterior_confirmada = None
+        transicao_bloqueio_ate = 0.0
 
-    ultimo_tick_seg = -1  # controla disparo do tick 1x por segundo
+        particulas = []
+        fps_tempo = time.time()
+        fps_cont = 0
+        fps_display = 0
 
-    def sortear_desafio():
-        nonlocal pergunta_txt, resposta_alvo
-        tipo = random.choice(["soma", "soma", "sub", "mult", "direto"])
-        if tipo == "soma":
-            a = random.randint(1, 5)
-            b = random.randint(1, 5)
-            resposta_alvo = a + b
-            pergunta_txt = f"QUANTO E: {a} + {b} = ?"
-        elif tipo == "sub":
-            a = random.randint(4, 10)
-            b = random.randint(1, a - 1)
-            resposta_alvo = a - b
-            pergunta_txt = f"QUANTO E: {a} - {b} = ?"
-        elif tipo == "mult":
-            a = random.randint(1, 5)
-            b = random.randint(1, 2)
-            resposta_alvo = a * b
-            pergunta_txt = f"QUANTO E: {a} x {b} = ?"
-        else:
-            resposta_alvo = random.randint(1, 10)
-            pergunta_txt = f"MOSTRE EXATAMENTE: {resposta_alvo} DEDOS!"
+        ultimo_tick_seg = -1  # controla disparo do tick 1x por segundo
 
-    while True:
-        success, img = cap.read()
-        if not success or img is None:
-            break
-
-        if espelhar_video:
-            img = cv2.flip(img, 1)
-
-        h, w = img.shape[:2]
-        now = time.time()
-
-        # OTIMIZAÇÃO CRÍTICA DE FPS: Inferência MediaPipe em 640x360
-        img_small = cv2.resize(img, (640, 360), interpolation=cv2.INTER_LINEAR)
-        img_rgb = cv2.cvtColor(img_small, cv2.COLOR_BGR2RGB)
-        results = hands_detector.process(img_rgb)
-
-        total_dedos = 0
-        pontas_dedos = []
-
-        if results.multi_hand_landmarks and results.multi_handedness:
-            for hand_landmarks, handedness_info in zip(results.multi_hand_landmarks, results.multi_handedness):
-                label_raw = handedness_info.classification[0].label
-                is_right_hand = (label_raw == "Right") if espelhar_video else (label_raw == "Left")
-
-                dedos_up, pontas, pts_raw = analisar_dedos_mao(hand_landmarks, is_right_hand, w, h)
-                total_dedos += sum(dedos_up)
-                pontas_dedos.extend(pontas)
-
-                # Esqueleto Biométrico Cyber
-                conexoes = [
-                    (0, 1), (1, 2), (2, 3), (3, 4),
-                    (0, 5), (5, 6), (6, 7), (7, 8),
-                    (5, 9), (9, 10), (10, 11), (11, 12),
-                    (9, 13), (13, 14), (14, 15), (15, 16),
-                    (13, 17), (17, 18), (18, 19), (19, 20),
-                    (0, 17)
-                ]
-                cor_linha = (0, 220, 255) if is_right_hand else (255, 180, 0)
-                for p1, p2 in conexoes:
-                    cv2.line(img, pts_raw[p1], pts_raw[p2], cor_linha, 1, cv2.LINE_AA)
-                for pt in pts_raw:
-                    cv2.circle(img, pt, 3, (255, 255, 255), -1, cv2.LINE_AA)
-
-        # Atualiza partículas
-        particulas = [p for p in particulas if p.update()]
-        for p in particulas:
-            p.draw(img)
-
-        # ---------------------------------------------------------------------
-        # ESTADO 0: TELA INICIAL (BOAS-VINDAS)
-        # ---------------------------------------------------------------------
-        if estado == 0:
-            scrim = np.full(img.shape, (10, 12, 20), dtype=np.uint8)
-            cv2.addWeighted(scrim, 0.75, img, 0.25, 0, img)
-
-            cx = w // 2 - 340
-            cy = h // 2 - 170
-            desenhar_retangulo_arredondado(
-                img, (cx, cy), (cx + 680, cy + 340),
-                cor_fundo=(12, 14, 24), cor_borda=(0, 255, 140), raio=16, alpha=0.92, espessura_borda=2
-            )
-
-            cv2.putText(img, "ADS * UNIMAR ABERTA", (cx + 40, cy + 45),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.55, (0, 220, 255), 1, cv2.LINE_AA)
-            cv2.putText(img, "MATH BLITZ: DESAFIO DOS DEDOS", (cx + 40, cy + 85),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.88, (255, 255, 255), 2, cv2.LINE_AA)
-            cv2.line(img, (cx + 40, cy + 105), (cx + 640, cy + 105), (45, 55, 75), 1)
-
-            cv2.putText(img, "Resolva continhas no ar mostrando a quantidade de dedos!", (cx + 40, cy + 150),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.50, (210, 215, 225), 1, cv2.LINE_AA)
-            cv2.putText(img, "Use as duas maos simultaneamente (de 0 a 10 dedos)!", (cx + 40, cy + 185),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.50, (0, 220, 255), 1, cv2.LINE_AA)
-            cv2.putText(img, f"Maior Recorde de Todo o Evento: {recorde} PONTOS", (cx + 40, cy + 230),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.58, (255, 200, 0), 1, cv2.LINE_AA)
-
-            cv2.line(img, (cx + 40, cy + 258), (cx + 640, cy + 258), (45, 55, 75), 1)
-            cv2.putText(img, "Pressione [ESPACO] ou [R] para Iniciar a Partida!", (cx + 40, cy + 298),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.62, (0, 255, 140), 2, cv2.LINE_AA)
-
-        # ---------------------------------------------------------------------
-        # ESTADO 1: PARTIDA ATIVA (45 SEGUNDOS)
-        # ---------------------------------------------------------------------
-        elif estado == 1:
-            tempo_decorrido = now - tempo_inicio
-            tempo_restante = max(0.0, duracao_jogo - tempo_decorrido)
-
-            # Efeito sonoro do timer nos últimos 5 segundos (1 beep por segundo)
-            seg_atual = int(tempo_restante)
-            if tempo_restante <= 5.0 and seg_atual != ultimo_tick_seg and seg_atual >= 0:
-                ultimo_tick_seg = seg_atual
-                tocar_som_tick()
-
-            # Fim do Tempo -> Game Over
-            if tempo_restante <= 0:
-                estado = 2
-                if score > recorde:
-                    recorde = score
-                    salvar_recorde(recorde)
-                    novo_recorde_batido = True
-                    tocar_som_vitoria()
+        def sortear_desafio():
+            nonlocal pergunta_txt, resposta_alvo
+            resp_antiga = resposta_alvo
+            nova_resp = resp_antiga
+            nova_pergunta = ""
+            for _ in range(100):
+                tipo = random.choice(["soma", "soma", "sub", "mult", "direto"])
+                if tipo == "soma":
+                    a = random.randint(1, 5)
+                    b = random.randint(1, 5)
+                    nova_resp = a + b
+                    nova_pergunta = f"QUANTO E: {a} + {b} = ?"
+                elif tipo == "sub":
+                    a = random.randint(4, 10)
+                    b = random.randint(0, a)
+                    nova_resp = a - b
+                    nova_pergunta = f"QUANTO E: {a} - {b} = ?"
+                elif tipo == "mult":
+                    a = random.randint(1, 5)
+                    b = random.randint(1, 2)
+                    nova_resp = a * b
+                    nova_pergunta = f"QUANTO E: {a} x {b} = ?"
                 else:
-                    novo_recorde_batido = False
-                    tocar_som_fim()
+                    nova_resp = random.randint(0, 10)
+                    nova_pergunta = f"MOSTRE EXATAMENTE: {nova_resp} DEDOS!"
+                if nova_resp != resp_antiga:
+                    break
+            if nova_resp == resp_antiga:
+                nova_resp = (resp_antiga + 1) % 11
+                nova_pergunta = f"MOSTRE EXATAMENTE: {nova_resp} DEDOS!"
+            resposta_alvo = nova_resp
+            pergunta_txt = nova_pergunta
 
-            # Card Superior com Pergunta
-            card_w = 640
-            card_h = 145
-            cx = w // 2 - card_w // 2
-            cy = 20
+        while True:
+            img = ui.ler(cap)
 
-            cor_borda = (0, 255, 140) if (now < anim_acerto_timer) else (0, 220, 255)
-            desenhar_retangulo_arredondado(
-                img, (cx, cy), (cx + card_w, cy + card_h),
-                cor_fundo=(12, 14, 24), cor_borda=cor_borda, raio=14, alpha=0.92, espessura_borda=2
-            )
+            if ui.espelhar:
+                img = cv2.flip(img, 1)
 
-            # Barra de Informações do Jogo
-            cv2.putText(
-                img, f"SCORE: {score}   |   COMBO: x{combo}   |   TEMPO: {int(tempo_restante)}s",
-                (cx + 35, cy + 34), cv2.FONT_HERSHEY_DUPLEX, 0.48, (255, 200, 0), 1, cv2.LINE_AA
-            )
+            h, w = img.shape[:2]
+            now = time.time()
 
-            # Pergunta Central
-            cv2.putText(
-                img, pergunta_txt, (cx + 35, cy + 88),
-                cv2.FONT_HERSHEY_DUPLEX, 0.95, (255, 255, 255), 2, cv2.LINE_AA
-            )
+            # OTIMIZAÇÃO CRÍTICA DE FPS: Inferência MediaPipe em 640x360
+            img_small = cv2.resize(img, (640, 360), interpolation=cv2.INTER_LINEAR)
+            img_rgb = cv2.cvtColor(img_small, cv2.COLOR_BGR2RGB)
+            results = hands_detector.process(img_rgb)
 
-            # Feedback dos Dedos do Jogador
-            cor_feedback = (0, 255, 140) if total_dedos == resposta_alvo else (0, 220, 255)
-            cv2.putText(
-                img, f"Voce esta mostrando: {total_dedos} dedos", (cx + 35, cy + 124),
-                cv2.FONT_HERSHEY_DUPLEX, 0.48, cor_feedback, 1, cv2.LINE_AA
-            )
+            total_dedos = 0
+            pontas_dedos = []
+            maos_detectadas = len(results.multi_hand_landmarks) if (results.multi_hand_landmarks and results.multi_handedness) else 0
 
-            # Barra de Progresso do Tempo Restante
-            prog_t = tempo_restante / duracao_jogo
-            w_prog = card_w - 70
-            cv2.rectangle(img, (cx + 35, cy + card_h - 10), (cx + 35 + w_prog, cy + card_h - 5), (30, 35, 50), -1)
-            cv2.rectangle(img, (cx + 35, cy + card_h - 10), (cx + 35 + int(w_prog * prog_t), cy + card_h - 5), (0, 255, 140), -1)
+            if results.multi_hand_landmarks and results.multi_handedness:
+                for hand_landmarks, handedness_info in zip(results.multi_hand_landmarks, results.multi_handedness):
+                    label_raw = handedness_info.classification[0].label
+                    is_right_hand = (label_raw == "Right") if ui.espelhar else (label_raw == "Left")
 
-            # Validação da Resposta
-            if total_dedos == resposta_alvo:
-                if tempo_resposta_sustentada == 0.0:
-                    tempo_resposta_sustentada = now
-                elif now - tempo_resposta_sustentada >= 0.32:
-                    # Acertou!
-                    pontos = 100 * combo
-                    score += pontos
-                    combo = min(5, combo + 1)
-                    anim_acerto_timer = now + 0.55
-                    tocar_som_acerto()
+                    dedos_up, pontas, pts_raw = analisar_dedos_mao(hand_landmarks, is_right_hand, w, h)
+                    total_dedos += sum(dedos_up)
+                    pontas_dedos.extend(pontas)
 
-                    # Partículas nas pontas dos dedos
-                    for pt in pontas_dedos:
-                        for _ in range(6):
-                            particulas.append(Particula(pt[0], pt[1]))
+                    # Esqueleto Biométrico Cyber
+                    conexoes = [
+                        (0, 1), (1, 2), (2, 3), (3, 4),
+                        (0, 5), (5, 6), (6, 7), (7, 8),
+                        (5, 9), (9, 10), (10, 11), (11, 12),
+                        (9, 13), (13, 14), (14, 15), (15, 16),
+                        (13, 17), (17, 18), (18, 19), (19, 20),
+                        (0, 17)
+                    ]
+                    cor_linha = (0, 220, 255) if is_right_hand else (255, 180, 0)
+                    for p1, p2 in conexoes:
+                        cv2.line(img, pts_raw[p1], pts_raw[p2], cor_linha, 1, cv2.LINE_AA)
+                    for pt in pts_raw:
+                        cv2.circle(img, pt, 3, (255, 255, 255), -1, cv2.LINE_AA)
 
-                    sortear_desafio()
+            # Atualiza partículas
+            particulas = [p for p in particulas if p.update()]
+            for p in particulas:
+                p.draw(img)
+
+            # ---------------------------------------------------------------------
+            # ESTADO 0: TELA INICIAL (BOAS-VINDAS)
+            # ---------------------------------------------------------------------
+            if estado == 0:
+                scrim = np.full(img.shape, (10, 12, 20), dtype=np.uint8)
+                cv2.addWeighted(scrim, 0.75, img, 0.25, 0, img)
+
+                cx = w // 2 - 340
+                cy = h // 2 - 170
+                desenhar_retangulo_arredondado(
+                    img, (cx, cy), (cx + 680, cy + 340),
+                    cor_fundo=(12, 14, 24), cor_borda=(0, 255, 140), raio=16, alpha=0.92, espessura_borda=2
+                )
+
+                cv2.putText(img, "ADS * UNIMAR ABERTA", (cx + 40, cy + 45),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.55, (0, 220, 255), 1, cv2.LINE_AA)
+                cv2.putText(img, "MATH BLITZ: DESAFIO DOS DEDOS", (cx + 40, cy + 85),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.88, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.line(img, (cx + 40, cy + 105), (cx + 640, cy + 105), (45, 55, 75), 1)
+
+                cv2.putText(img, "Resolva continhas no ar mostrando a quantidade de dedos!", (cx + 40, cy + 150),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.50, (210, 215, 225), 1, cv2.LINE_AA)
+                cv2.putText(img, "Use as duas maos simultaneamente (de 0 a 10 dedos)!", (cx + 40, cy + 185),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.50, (0, 220, 255), 1, cv2.LINE_AA)
+                cv2.putText(img, f"Maior Recorde de Todo o Evento: {recorde} PONTOS", (cx + 40, cy + 230),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.58, (255, 200, 0), 1, cv2.LINE_AA)
+
+                cv2.line(img, (cx + 40, cy + 258), (cx + 640, cy + 258), (45, 55, 75), 1)
+                cv2.putText(img, "Pressione [6] ou [ENTER] para Iniciar a Partida!", (cx + 40, cy + 298),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.62, (0, 255, 140), 2, cv2.LINE_AA)
+
+            # ---------------------------------------------------------------------
+            # ESTADO 1: PARTIDA ATIVA (45 SEGUNDOS)
+            # ---------------------------------------------------------------------
+            elif estado == 1:
+                tempo_decorrido = now - tempo_inicio
+                tempo_restante = max(0.0, duracao_jogo - tempo_decorrido)
+
+                # Efeito sonoro do timer nos últimos 5 segundos (1 beep por segundo)
+                seg_atual = int(tempo_restante)
+                if tempo_restante <= 5.0 and seg_atual != ultimo_tick_seg and seg_atual >= 0:
+                    ultimo_tick_seg = seg_atual
+                    tocar_som_tick()
+
+                # Fim do Tempo -> Game Over
+                if tempo_restante <= 0:
+                    estado = 2
+                    if score > recorde:
+                        recorde = score
+                        salvar_recorde(recorde)
+                        novo_recorde_batido = True
+                        tocar_som_vitoria()
+                    else:
+                        novo_recorde_batido = False
+                        tocar_som_fim()
+
+                # Card Superior com Pergunta
+                card_w = 640
+                card_h = 145
+                cx = w // 2 - card_w // 2
+                cy = 20
+
+                cor_borda = (0, 255, 140) if (now < anim_acerto_timer) else (0, 220, 255)
+                desenhar_retangulo_arredondado(
+                    img, (cx, cy), (cx + card_w, cy + card_h),
+                    cor_fundo=(12, 14, 24), cor_borda=cor_borda, raio=14, alpha=0.92, espessura_borda=2
+                )
+
+                # Barra de Informações do Jogo
+                cv2.putText(
+                    img, f"SCORE: {score}   |   COMBO: x{combo}   |   TEMPO: {int(tempo_restante)}s",
+                    (cx + 35, cy + 34), cv2.FONT_HERSHEY_DUPLEX, 0.48, (255, 200, 0), 1, cv2.LINE_AA
+                )
+
+                # Pergunta Central
+                cv2.putText(
+                    img, pergunta_txt, (cx + 35, cy + 88),
+                    cv2.FONT_HERSHEY_DUPLEX, 0.95, (255, 255, 255), 2, cv2.LINE_AA
+                )
+
+                # Feedback dos Dedos do Jogador
+                cor_feedback = (0, 255, 140) if total_dedos == resposta_alvo else (0, 220, 255)
+                cv2.putText(
+                    img, f"Voce esta mostrando: {total_dedos} dedos", (cx + 35, cy + 124),
+                    cv2.FONT_HERSHEY_DUPLEX, 0.48, cor_feedback, 1, cv2.LINE_AA
+                )
+
+                # Barra de Progresso do Tempo Restante
+                prog_t = tempo_restante / duracao_jogo
+                w_prog = card_w - 70
+                cv2.rectangle(img, (cx + 35, cy + card_h - 10), (cx + 35 + w_prog, cy + card_h - 5), (30, 35, 50), -1)
+                cv2.rectangle(img, (cx + 35, cy + card_h - 10), (cx + 35 + int(w_prog * prog_t), cy + card_h - 5), (0, 255, 140), -1)
+
+                # Validação da Resposta com proteção Anti-Auto-Scoring
+                if estado != 1:
                     tempo_resposta_sustentada = 0.0
-            else:
-                # Quebra de combo: o jogador mostrou os dedos errados
-                if tempo_resposta_sustentada > 0 and combo > 1:
-                    combo = 1  # perde o combo
-                    tocar_som_erro()
+                elif aguardando_liberacao:
+                    if maos_detectadas == 0 or (resposta_anterior_confirmada is not None and total_dedos != resposta_anterior_confirmada):
+                        aguardando_liberacao = False
+                    tempo_resposta_sustentada = 0.0
+                else:
+                    if total_dedos == resposta_alvo and now > transicao_bloqueio_ate and maos_detectadas > 0:
+                        if tempo_resposta_sustentada == 0.0:
+                            tempo_resposta_sustentada = now
+                        elif now - tempo_resposta_sustentada >= 0.32:
+                            # Acertou!
+                            pontos = 100 * combo
+                            score += pontos
+                            combo = min(5, combo + 1)
+                            anim_acerto_timer = now + 0.55
+                            tocar_som_acerto()
+
+                            resposta_anterior_confirmada = resposta_alvo
+                            aguardando_liberacao = True
+                            transicao_bloqueio_ate = now + 0.25
+
+                            # Partículas nas pontas dos dedos
+                            for pt in pontas_dedos:
+                                for _ in range(6):
+                                    particulas.append(Particula(pt[0], pt[1]))
+
+                            sortear_desafio()
+                            tempo_resposta_sustentada = 0.0
+                    else:
+                        # Quebra de combo: o jogador mostrou os dedos errados
+                        if tempo_resposta_sustentada > 0 and combo > 1:
+                            combo = 1  # perde o combo
+                            tocar_som_erro()
+                        tempo_resposta_sustentada = 0.0
+
+            # ---------------------------------------------------------------------
+            # ESTADO 2: GAME OVER (PLACAR E RECORDE DO EVENTO)
+            # ---------------------------------------------------------------------
+            elif estado == 2:
+                scrim = np.full(img.shape, (10, 12, 20), dtype=np.uint8)
+                cv2.addWeighted(scrim, 0.82, img, 0.18, 0, img)
+
+                cx = w // 2 - 320
+                cy = h // 2 - 150
+                desenhar_retangulo_arredondado(
+                    img, (cx, cy), (cx + 640, cy + 300),
+                    cor_fundo=(12, 14, 24), cor_borda=(0, 255, 140), raio=16, alpha=0.94, espessura_borda=2
+                )
+
+                cv2.putText(img, "FIM DE JOGO!", (cx + 205, cy + 50),
+                            cv2.FONT_HERSHEY_DUPLEX, 1.1, (0, 255, 140), 2, cv2.LINE_AA)
+                cv2.line(img, (cx + 40, cy + 70), (cx + 600, cy + 70), (45, 55, 75), 1)
+
+                cv2.putText(img, f"SUA PONTUACAO FINAL: {score} PONTOS", (cx + 45, cy + 125),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
+
+                if novo_recorde_batido:
+                    cv2.putText(img, "NOVO RECORDE DO STAND BATIDO! PARABENS!", (cx + 45, cy + 175),
+                                cv2.FONT_HERSHEY_DUPLEX, 0.58, (0, 255, 140), 2, cv2.LINE_AA)
+                else:
+                    cv2.putText(img, f"MAIOR RECORDE DO EVENTO: {recorde} PONTOS", (cx + 45, cy + 175),
+                                cv2.FONT_HERSHEY_DUPLEX, 0.62, (255, 200, 0), 1, cv2.LINE_AA)
+
+                cv2.line(img, (cx + 40, cy + 215), (cx + 600, cy + 215), (45, 55, 75), 1)
+                cv2.putText(img, "Pressione [6] ou [ENTER] para Jogar Novamente!", (cx + 45, cy + 260),
+                            cv2.FONT_HERSHEY_DUPLEX, 0.58, (0, 220, 255), 1, cv2.LINE_AA)
+
+            cmd, char = ui.mostrar(img, '0-10 dedos | Segure a resposta por 0.32s')
+            cap = ui.tratar(cmd, cap)
+            if cmd == 'ESC':
+                break
+            if cmd in ('CAMERA', 'ESPELHO'):
                 tempo_resposta_sustentada = 0.0
-
-        # ---------------------------------------------------------------------
-        # ESTADO 2: GAME OVER (PLACAR E RECORDE DO EVENTO)
-        # ---------------------------------------------------------------------
-        elif estado == 2:
-            scrim = np.full(img.shape, (10, 12, 20), dtype=np.uint8)
-            cv2.addWeighted(scrim, 0.82, img, 0.18, 0, img)
-
-            cx = w // 2 - 320
-            cy = h // 2 - 150
-            desenhar_retangulo_arredondado(
-                img, (cx, cy), (cx + 640, cy + 300),
-                cor_fundo=(12, 14, 24), cor_borda=(0, 255, 140), raio=16, alpha=0.94, espessura_borda=2
-            )
-
-            cv2.putText(img, "FIM DE JOGO!", (cx + 205, cy + 50),
-                        cv2.FONT_HERSHEY_DUPLEX, 1.1, (0, 255, 140), 2, cv2.LINE_AA)
-            cv2.line(img, (cx + 40, cy + 70), (cx + 600, cy + 70), (45, 55, 75), 1)
-
-            cv2.putText(img, f"SUA PONTUACAO FINAL: {score} PONTOS", (cx + 45, cy + 125),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.72, (255, 255, 255), 2, cv2.LINE_AA)
-
-            if novo_recorde_batido:
-                cv2.putText(img, "NOVO RECORDE DO STAND BATIDO! PARABENS!", (cx + 45, cy + 175),
-                            cv2.FONT_HERSHEY_DUPLEX, 0.58, (0, 255, 140), 2, cv2.LINE_AA)
-            else:
-                cv2.putText(img, f"MAIOR RECORDE DO EVENTO: {recorde} PONTOS", (cx + 45, cy + 175),
-                            cv2.FONT_HERSHEY_DUPLEX, 0.62, (255, 200, 0), 1, cv2.LINE_AA)
-
-            cv2.line(img, (cx + 40, cy + 215), (cx + 600, cy + 215), (45, 55, 75), 1)
-            cv2.putText(img, "Pressione [ESPACO] ou [R] para Jogar Novamente!", (cx + 45, cy + 260),
-                        cv2.FONT_HERSHEY_DUPLEX, 0.58, (0, 220, 255), 1, cv2.LINE_AA)
-
-        # ---------------------------------------------------------------------
-        # RODAPÉ CYBER-CLEAN PADRONIZADO (38px)
-        # ---------------------------------------------------------------------
-        foot_h = 38
-        foot_roi = img[h - foot_h:h, 0:w]
-        foot_bg = np.full(foot_roi.shape, (10, 12, 18), dtype=np.uint8)
-        cv2.addWeighted(foot_bg, 0.88, foot_roi, 0.12, 0, foot_roi)
-
-        cv2.putText(
-            img, "ADS * UNIMAR ABERTA | MATH BLITZ", (20, h - 14),
-            cv2.FONT_HERSHEY_DUPLEX, 0.46, (0, 255, 140), 1, cv2.LINE_AA
-        )
-
-        status_espelho = "LIGADO" if espelhar_video else "DESLIGADO"
-        cor_espelho = (0, 255, 140) if espelhar_video else (0, 220, 255)
-        cv2.putText(
-            img, f"[ESPACO] Espelho: {status_espelho}", (365, h - 14),
-            cv2.FONT_HERSHEY_DUPLEX, 0.44, cor_espelho, 1, cv2.LINE_AA
-        )
-
-        cv2.putText(
-            img, "[R: Reiniciar] | [TAB/F: Tela Cheia] | [ESC: Sair]",
-            (590, h - 14), cv2.FONT_HERSHEY_DUPLEX, 0.44, (180, 185, 200), 1, cv2.LINE_AA
-        )
-
-        fps_cont += 1
-        if time.time() - fps_tempo >= 1.0:
-            fps_display = fps_cont
-            fps_cont = 0
-            fps_tempo = time.time()
-
-        cv2.putText(
-            img, f"{fps_display} FPS", (w - 85, h - 14),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 255, 140), 1, cv2.LINE_AA
-        )
-
-        cv2.imshow(nome_janela, img)
-        key = cv2.waitKey(1) & 0xFF
-
-        # Tratamento de Teclas
-        if key == 27 or key == ord('q') or key == ord('Q'):  # ESC / Q
-            break
-        elif key == 32:  # ESPAÇO: Ação contextual ou Espelho
-            if estado == 0 or estado == 2:
+                aguardando_liberacao = True
+                resposta_anterior_confirmada = total_dedos
+            if cmd == 'REINICIAR' or (cmd in ('ACAO', 'ENTER') and estado != 1):
                 estado = 1
-                score = 0
-                combo = 1
+                score, combo = 0, 1
                 tempo_inicio = time.time()
+                aguardando_liberacao = True
+                resposta_anterior_confirmada = total_dedos
+                tempo_resposta_sustentada = 0.0
+                transicao_bloqueio_ate = 0.0
+                ultimo_tick_seg = -1
+                novo_recorde_batido = False
+                particulas.clear()
                 sortear_desafio()
-            else:
-                espelhar_video = not espelhar_video
-        elif key == ord('r') or key == ord('R'):  # R: Reiniciar partida
-            estado = 1
-            score = 0
-            combo = 1
-            tempo_inicio = time.time()
-            sortear_desafio()
-        elif key == 9 or key == ord('f') or key == ord('F'):  # TAB / F: Tela Cheia
-            fullscreen = not fullscreen
-            if fullscreen:
-                cv2.setWindowProperty(nome_janela, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
-            else:
-                cv2.setWindowProperty(nome_janela, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_NORMAL)
 
-    cap.release()
-    cv2.destroyAllWindows()
+    finally:
+        if cap is not None:
+            cap.release()
+        if hands_detector is not None:
+            hands_detector.close()
+        if detector is not None:
+            detector.hands.close()
+        cv2.destroyAllWindows()
 
 if __name__ == "__main__":
     main()

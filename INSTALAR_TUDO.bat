@@ -1,60 +1,121 @@
 @echo off
-chcp 65001 > nul
-title Instalador de Dependências - Stand ADS Unimar Aberta
+setlocal EnableExtensions DisableDelayedExpansion
+chcp 65001 >nul
+title Instalador de Dependencias - Stand ADS Unimar Aberta
 color 0B
 
-echo ===============================================================================
-echo       ADS UNIMAR - INSTALADOR DE DEPENDENCIAS DO STAND (OPENCV + IA)
-echo ===============================================================================
-echo.
+ echo ===============================================================================
+ echo       ADS UNIMAR - INSTALADOR DE DEPENDENCIAS DO STAND
+ echo ===============================================================================
+ echo.
 
-where python >nul 2>nul
-if %errorlevel% neq 0 (
-    color 0C
-    echo [ERRO CRITICO] O Python nao foi encontrado no sistema!
-    echo Certifique-se de instalar o Python 3.10 ou superior e marcar a opcao:
-    echo "Add Python to PATH" durante a instalacao.
-    echo.
-    pause
-    exit /b 1
-)
+pushd "%~dp0"
+if errorlevel 1 goto erro_pasta
+if not exist "requirements.txt" goto erro_requirements
 
-cd /d "%~dp0"
+echo [1/5] Verificando Python 3.10 de 64 bits...
+if exist ".venv" goto verificar_venv
 
-echo [1/4] Verificando versao do Python...
-python --version
-echo.
+rem Prefere o launcher para nao selecionar outra versao instalada no PATH.
+py -3.10 -c "import sys, struct; sys.exit(0 if sys.version_info[:2] == (3, 10) and struct.calcsize('P') == 8 else 1)" >nul 2>&1
+if not errorlevel 1 goto criar_com_launcher
+python -c "import sys, struct; sys.exit(0 if sys.version_info[:2] == (3, 10) and struct.calcsize('P') == 8 else 1)" >nul 2>&1
+if errorlevel 1 goto erro_python
 
-echo [2/4] Criando ambiente virtual (.venv) se nao existir...
-if not exist ".venv" (
-    python -m venv .venv
-    echo     Ambiente virtual criado com sucesso!
-) else (
-    echo     Ambiente virtual ja existe, reutilizando...
-)
-echo.
+echo [2/5] Criando ambiente virtual .venv...
+python -m venv ".venv"
+if errorlevel 1 goto erro_criacao
+goto verificar_venv
 
-echo [3/4] Atualizando o gerenciador pip no ambiente virtual...
-.venv\Scripts\python.exe -m pip install --upgrade pip
-echo.
+:criar_com_launcher
+echo [2/5] Criando ambiente virtual .venv...
+py -3.10 -m venv ".venv"
+if errorlevel 1 goto erro_criacao
 
-echo [4/4] Instalando dependencias do requirements.txt no ambiente virtual...
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-if %errorlevel% neq 0 (
-    color 0C
-    echo.
-    echo [ERRO] Falha ao instalar algumas dependencias.
-    echo Verifique sua conexao com a internet e tente novamente.
-    echo.
-    pause
-    exit /b 1
-)
+:verificar_venv
+if not exist ".venv\Scripts\python.exe" goto erro_venv
+".venv\Scripts\python.exe" -c "import sys, struct; sys.exit(0 if sys.version_info[:2] == (3, 10) and struct.calcsize('P') == 8 and sys.prefix != sys.base_prefix else 1)" >nul 2>&1
+if errorlevel 1 goto erro_venv
+echo [2/5] Ambiente virtual validado.
+".venv\Scripts\python.exe" --version
 
 echo.
+echo [3/5] Verificando pip do ambiente virtual...
+".venv\Scripts\python.exe" -m pip --version
+if not errorlevel 1 goto instalar
+".venv\Scripts\python.exe" -m ensurepip --upgrade
+if errorlevel 1 goto erro_pip
+".venv\Scripts\python.exe" -m pip --version
+if errorlevel 1 goto erro_pip
+
+:instalar
+echo.
+echo [4/5] Instalando as versoes definidas em requirements.txt...
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r "requirements.txt"
+if errorlevel 1 goto erro_instalacao
+
+echo.
+echo [5/5] Validando dependencias e APIs usadas pelo stand...
+".venv\Scripts\python.exe" -m pip check
+if errorlevel 1 goto erro_validacao
+".venv\Scripts\python.exe" -c "import cv2, mediapipe as mp, numpy, PIL; from cvzone.HandTrackingModule import HandDetector; from virtual_painter.HandTrackingModule import handDetector; assert callable(mp.solutions.hands.Hands); assert callable(cv2.imshow); assert cv2.QRCodeEncoder_create().encode('stand-unimar').size > 0; print('OpenCV, MediaPipe, CVZone, NumPy, Pillow e QR Code: OK')"
+if errorlevel 1 goto erro_validacao
+
 color 0A
-echo ===============================================================================
-echo      TODAS AS DEPENDENCIAS FORAM INSTALADAS COM SUCESSO!
-echo      Agora voce ja pode iniciar qualquer jogo com 2 cliques nos arquivos .bat
-echo ===============================================================================
 echo.
+echo ===============================================================================
+echo      INSTALACAO E VALIDACAO CONCLUIDAS COM SUCESSO!
+echo      Abra INICIAR_STAND.bat para testar os projetos com a webcam.
+echo ===============================================================================
+popd
 pause
+exit /b 0
+
+:erro_requirements
+echo [ERRO] requirements.txt nao foi encontrado ao lado deste instalador.
+goto falha
+
+:erro_python
+echo [ERRO] Python 3.10 de 64 bits nao foi encontrado.
+echo Instale essa versao com o Python Launcher ou a opcao Add Python to PATH.
+echo Depois execute este instalador novamente.
+goto falha
+
+:erro_criacao
+echo [ERRO] Nao foi possivel criar a .venv. Confira permissoes e espaco em disco.
+echo Se ficou uma .venv incompleta, renomeie essa pasta antes de tentar novamente.
+goto falha
+
+:erro_venv
+echo [ERRO] A .venv existente esta incompleta ou nao usa Python 3.10 de 64 bits.
+echo Feche os projetos, renomeie a pasta .venv e execute o instalador novamente.
+echo O ambiente existente foi preservado.
+goto falha
+
+:erro_pip
+echo [ERRO] Nao foi possivel preparar o pip da .venv.
+echo Consulte a mensagem acima. Pode ser necessario reparar a instalacao do Python.
+goto falha
+
+:erro_instalacao
+echo [ERRO] Falha na instalacao das dependencias. Consulte a mensagem acima.
+echo Confira conexao com a internet, permissoes e espaco em disco.
+goto falha
+
+:erro_validacao
+echo [ERRO] As dependencias instaladas nao passaram na validacao.
+echo Consulte a mensagem acima antes de iniciar os projetos.
+goto falha
+
+:falha
+color 0C
+echo.
+popd
+pause
+exit /b 1
+
+:erro_pasta
+color 0C
+echo [ERRO] Nao foi possivel acessar a pasta do instalador.
+pause
+exit /b 1
